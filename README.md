@@ -113,7 +113,7 @@ resourceTypes := []ResourceType{
         },
         Handler:     userResourceHandler,
     },
-},
+}
 ```
 
 ### 4. Create Server
