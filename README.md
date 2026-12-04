@@ -39,7 +39,7 @@ $ go get github.com/elimity-com/scim
 [Example Config](https://tools.ietf.org/html/rfc7643#section-8.5)
 
 ```go
-config := scim.ServiceProviderConfig{
+config := &scim.ServiceProviderConfig{
     DocumentationURI: optional.NewString("www.example.com/scim"),
 }
 ```
@@ -101,19 +101,19 @@ var userResourceHandler scim.ResourceHandler
 #### 3.2 Resource Type
 
 ```go
-resourceTypes := []ResourceType{
+resourceTypes := []scim.ResourceType{
     {
         ID:          optional.NewString("User"),
         Name:        "User",
         Endpoint:    "/Users",
         Description: optional.NewString("User Account"),
         Schema:      schema,
-        SchemaExtensions: []SchemaExtension{
+        SchemaExtensions: []scim.SchemaExtension{
             {Schema: extension},
         },
         Handler:     userResourceHandler,
     },
-},
+}
 ```
 
 ### 4. Create Server
@@ -125,10 +125,10 @@ serverArgs := &ServerArgs{
 }
 
 serverOpts := []ServerOption{
-    WithLogger(logger), // optional, default is no logging
+    scim.WithLogger(logger), // optional, default is no logging
 }
 
-server, err := NewServer(serverArgs, serverOpts...)
+server, err := scim.NewServer(serverArgs, serverOpts...)
 ```
 
 ## Backwards Compatibility
