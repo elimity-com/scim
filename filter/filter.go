@@ -6,6 +6,57 @@ import (
 	"github.com/scim2/filter-parser/v2"
 )
 
+// resolveAttributePath resolves attrPath against the given schemas and returns the matching schema and attribute.
+func resolveAttributePath(schemas []schema.Schema, attrPath filter.AttributePath) (schema.Schema, schema.CoreAttribute, error) {
+	if uri := attrPath.URI(); uri != "" {
+		var firstErr error
+		for _, s := range schemas {
+			if s.ID != uri {
+				continue
+			}
+			attr, err := validateAttributePath(s, attrPath)
+			if err == nil {
+				return s, attr, nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+		if firstErr != nil {
+			return schema.Schema{}, schema.CoreAttribute{}, firstErr
+		}
+		return schema.Schema{}, schema.CoreAttribute{}, fmt.Errorf("the uri does not match the schema id: %s", uri)
+	}
+
+	var firstErr error
+	var attrMatchErr error
+	for _, s := range schemas {
+		attr, err := validateAttributePath(s, attrPath)
+		if err == nil {
+			return s, attr, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		if attrMatchErr == nil {
+			if _, ok := s.Attributes.ContainsAttribute(attrPath.AttributeName); ok {
+				// Prefer sub-attribute errors from a matching attribute over missing-attribute errors from other schemas.
+				attrMatchErr = err
+			}
+		}
+	}
+	if attrMatchErr != nil {
+		return schema.Schema{}, schema.CoreAttribute{}, attrMatchErr
+	}
+	if firstErr != nil {
+		return schema.Schema{}, schema.CoreAttribute{}, firstErr
+	}
+	return schema.Schema{}, schema.CoreAttribute{}, fmt.Errorf(
+		"the reference schema does not have an attribute with the name: %s",
+		attrPath.AttributeName,
+	)
+}
+
 // validateAttributePath checks whether the given attribute path is a valid path within the given reference schema.
 func validateAttributePath(ref schema.Schema, attrPath filter.AttributePath) (schema.CoreAttribute, error) {
 	if uri := attrPath.URI(); uri != "" && uri != ref.ID {
@@ -31,24 +82,29 @@ func validateAttributePath(ref schema.Schema, attrPath filter.AttributePath) (sc
 
 // validateExpression checks whether the given expression is a valid expression within the given reference schema.
 func validateExpression(ref schema.Schema, e filter.Expression) error {
+	return validateExpressionInSchemas([]schema.Schema{ref}, e)
+}
+
+// validateExpressionInSchemas checks whether the given expression is valid across the given schemas.
+func validateExpressionInSchemas(schemas []schema.Schema, e filter.Expression) error {
 	switch e := e.(type) {
 	case *filter.ValuePath:
-		attr, err := validateAttributePath(ref, e.AttributePath)
+		matchedSchema, attr, err := resolveAttributePath(schemas, e.AttributePath)
 		if err != nil {
 			return err
 		}
-		if err := validateExpression(
-			schema.Schema{
-				ID:         ref.ID,
+		if err := validateExpressionInSchemas(
+			[]schema.Schema{{
+				ID:         matchedSchema.ID,
 				Attributes: attr.SubAttributes(),
-			},
+			}},
 			e.ValueFilter,
 		); err != nil {
 			return err
 		}
 		return nil
 	case *filter.AttributeExpression:
-		attr, err := validateAttributePath(ref, e.AttributePath)
+		_, attr, err := resolveAttributePath(schemas, e.AttributePath)
 		if err != nil {
 			return err
 		}
@@ -63,15 +119,15 @@ func validateExpression(ref schema.Schema, e filter.Expression) error {
 		}
 		return nil
 	case *filter.LogicalExpression:
-		if err := validateExpression(ref, e.Left); err != nil {
+		if err := validateExpressionInSchemas(schemas, e.Left); err != nil {
 			return err
 		}
-		if err := validateExpression(ref, e.Right); err != nil {
+		if err := validateExpressionInSchemas(schemas, e.Right); err != nil {
 			return err
 		}
 		return nil
 	case *filter.NotExpression:
-		if err := validateExpression(ref, e.Expression); err != nil {
+		if err := validateExpressionInSchemas(schemas, e.Expression); err != nil {
 			return err
 		}
 		return nil
@@ -306,16 +362,8 @@ func (v Validator) PassesFilter(resource map[string]interface{}) error {
 
 // Validate checks whether the expression is a valid path within the given reference schemas.
 func (v Validator) Validate() error {
-	err := validateExpression(v.schema, v.filter)
-	if err == nil {
-		return nil
-	}
-	for _, e := range v.extensions {
-		if err := validateExpression(e, v.filter); err == nil {
-			return nil
-		}
-	}
-	return err
+	schemas := append([]schema.Schema{v.schema}, v.extensions...)
+	return validateExpressionInSchemas(schemas, v.filter)
 }
 
 // referenceContains returns the schema and attribute to which the attribute path applies.

@@ -157,6 +157,111 @@ func Test_User_Filter_InvalidValuePath(t *testing.T) {
 	}
 }
 
+func Test_User_Filter_MixedSchema(t *testing.T) {
+	extSchema := schema.Schema{
+		ID: "urn:example:ext:2.0:User",
+		Attributes: []schema.CoreAttribute{
+			schema.ComplexCoreAttribute(schema.ComplexParams{
+				Name:        "items",
+				MultiValued: true,
+				SubAttributes: []schema.SimpleParams{
+					schema.SimpleStringParams(schema.StringParams{Name: "code"}),
+				},
+			}),
+		},
+	}
+
+	s, err := scim.NewServer(
+		&scim.ServerArgs{
+			ServiceProviderConfig: &scim.ServiceProviderConfig{},
+			ResourceTypes: []scim.ResourceType{
+				{
+					ID:          optional.NewString("User"),
+					Name:        "User",
+					Endpoint:    "/Users",
+					Description: optional.NewString("User Account"),
+					Schema:      schema.CoreUserSchema(),
+					SchemaExtensions: []scim.SchemaExtension{
+						{Schema: extSchema},
+					},
+					Handler: &testResourceHandler{
+						data: map[string]testData{
+							"0001": {
+								attributes: map[string]interface{}{
+									"userName": "testUser",
+									"urn:example:ext:2.0:User": map[string]interface{}{
+										"items": []interface{}{
+											map[string]interface{}{"code": "a"},
+										},
+									},
+								},
+							},
+						},
+						schema: schema.CoreUserSchema(),
+					},
+				},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name       string
+		filter     string
+		wantStatus int
+		wantType   string
+	}{
+		{
+			name:       "valid mixed core and extension valuePath",
+			filter:     `userName eq "testUser" and urn:example:ext:2.0:User:items[code eq "a"]`,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "invalid nested extension sub-attribute",
+			filter:     `userName eq "testUser" and urn:example:ext:2.0:User:items[unknown eq "a"]`,
+			wantStatus: http.StatusBadRequest,
+			wantType:   "invalidFilter",
+		},
+		{
+			name:       "invalid unknown valuePath in compound filter",
+			filter:     `userName eq "testUser" and unknown[type eq "work"]`,
+			wantStatus: http.StatusBadRequest,
+			wantType:   "invalidFilter",
+		},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, `/Users?filter=`+url.QueryEscape(tc.filter), nil)
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, r)
+
+			resp := w.Result()
+			defer func() { _ = resp.Body.Close() }()
+
+			bytes, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if resp.StatusCode != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d: %s", tc.wantStatus, resp.StatusCode, string(bytes))
+			}
+
+			if tc.wantType != "" {
+				var result map[string]interface{}
+				if err := json.Unmarshal(bytes, &result); err != nil {
+					t.Fatal(err)
+				}
+				if result["scimType"] != tc.wantType {
+					t.Fatalf("expected scimType %s, got %v", tc.wantType, result["scimType"])
+				}
+			}
+		})
+	}
+}
+
 // newTestServerForFilter creates a new test server with a User and Group resource type
 // or fails the test if an error occurs.
 func newTestServerForFilter(t *testing.T) scim.Server {

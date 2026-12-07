@@ -296,6 +296,70 @@ func TestValidator_Validate_invalidValuePath(t *testing.T) {
 	}
 }
 
+func TestValidator_Validate_mixedSchemas(t *testing.T) {
+	userSchema := schema.CoreUserSchema()
+	extSchema := schema.Schema{
+		ID: "urn:example:ext:2.0:User",
+		Attributes: []schema.CoreAttribute{
+			schema.SimpleCoreAttribute(schema.SimpleStringParams(schema.StringParams{Name: "department"})),
+			schema.ComplexCoreAttribute(schema.ComplexParams{
+				Name:        "items",
+				MultiValued: true,
+				SubAttributes: []schema.SimpleParams{
+					schema.SimpleStringParams(schema.StringParams{Name: "code"}),
+					schema.SimpleBooleanParams(schema.BooleanParams{Name: "primary"}),
+				},
+			}),
+		},
+	}
+	enterpriseSchema := schema.ExtensionEnterpriseUser()
+
+	t.Run("Valid", func(t *testing.T) {
+		for _, f := range []string{
+			`userName eq "john" and urn:example:ext:2.0:User:department eq "eng"`,
+			`userName eq "john" and urn:example:ext:2.0:User:items[code eq "a"]`,
+			`emails[type eq "work"] or urn:example:ext:2.0:User:items[code eq "a" and primary eq true]`,
+			`not (userName eq "john" and urn:example:ext:2.0:User:items[code eq "a"])`,
+			`userName eq "john" and (urn:example:ext:2.0:User:items[code eq "a"] or urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department eq "eng")`,
+			`urn:example:ext:2.0:User:items[not (code eq "a")] and emails[type eq "work"]`,
+		} {
+			validator, err := filter.NewValidator(f, userSchema, extSchema, enterpriseSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validator.Validate(); err != nil {
+				t.Errorf("expected mixed-schema filter %q to pass, got %v", f, err)
+			}
+		}
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		for _, f := range []string{
+			`userName eq "john" and unknown[type eq "work"]`,
+			`urn:example:ext:2.0:User:items[code eq "a"] and unknown[type eq "work"]`,
+			`userName eq "john" and urn:example:ext:2.0:User:unknown[code eq "a"]`,
+			`userName eq "john" and userName[value eq "john"]`,
+			`userName eq "john" or urn:example:ext:2.0:User:items[unknown eq "a"]`,
+			`not (userName eq "john" and urn:example:ext:2.0:User:items[unknown eq "a"])`,
+			`not (unknown[type eq "work"])`,
+			// Outer schema attributes must not leak into a ValuePath's inner filter scope.
+			`userName eq "john" and urn:example:ext:2.0:User:items[userName eq "john"]`,
+			`urn:example:ext:2.0:User:items[code eq "a"] and emails[code eq "a"]`,
+			`urn:example:ext:2.0:User:items[code eq "a" and emails.type eq "work"]`,
+			`urn:example:ext:2.0:User:items[urn:ietf:params:scim:schemas:core:2.0:User:code eq "a"]`,
+			`userName eq "john" and urn:example:ext:2.0:User:items[primary gt true]`,
+		} {
+			validator, err := filter.NewValidator(f, userSchema, extSchema, enterpriseSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validator.Validate(); err == nil {
+				t.Errorf("expected invalid mixed-schema filter %q to fail, got nil", f)
+			}
+		}
+	})
+}
+
 func TestValidator_Validate_orderingOperatorOnBinaryAttribute(t *testing.T) {
 	ref := schema.Schema{
 		Attributes: []schema.CoreAttribute{
