@@ -3,6 +3,7 @@ package filter_test
 import (
 	"github.com/elimity-com/scim/filter"
 	"github.com/elimity-com/scim/schema"
+	"strings"
 	"testing"
 )
 
@@ -220,6 +221,78 @@ func TestValidator_Validate(t *testing.T) {
 		if err := validator.Validate(); err != nil {
 			t.Errorf("(%s) %v", f, err)
 		}
+	}
+}
+
+func TestValidator_Validate_invalidValuePath(t *testing.T) {
+	userSchema := schema.CoreUserSchema()
+	extSchema := schema.Schema{
+		ID: "urn:example:ext:2.0:User",
+		Attributes: []schema.CoreAttribute{
+			schema.ComplexCoreAttribute(schema.ComplexParams{
+				Name:        "items",
+				MultiValued: true,
+				SubAttributes: []schema.SimpleParams{
+					schema.SimpleStringParams(schema.StringParams{Name: "code"}),
+					schema.SimpleBooleanParams(schema.BooleanParams{Name: "primary"}),
+				},
+			}),
+		},
+	}
+
+	for _, tc := range []struct {
+		filter string
+		want   string
+	}{
+		{
+			filter: `unknown[type eq "work"]`,
+			want:   "does not have an attribute with the name: unknown",
+		},
+		{
+			filter: `urn:ietf:params:scim:schemas:core:2.0:Invalid:emails[type eq "work"]`,
+			want:   "the uri does not match the schema id",
+		},
+		{
+			filter: `emails.invalid[type eq "work"]`,
+			want:   "the attribute has no sub-attributes named: invalid",
+		},
+		{
+			filter: `userName eq "john" and unknown[type eq "work"]`,
+			want:   "does not have an attribute with the name: unknown",
+		},
+	} {
+		validator, err := filter.NewValidator(tc.filter, userSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = validator.Validate()
+		if err == nil {
+			t.Errorf("expected error for invalid value path filter %q, got nil", tc.filter)
+		} else if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("filter %q: got error %q, want substring %q", tc.filter, err.Error(), tc.want)
+		}
+	}
+
+	// Extension value paths must not short-circuit on base-schema mismatch.
+	for _, f := range []string{
+		`urn:example:ext:2.0:User:items[unknown eq "a"]`,
+		`urn:example:ext:2.0:User:items[primary gt true]`,
+	} {
+		validator, err := filter.NewValidator(f, userSchema, extSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validator.Validate(); err == nil {
+			t.Errorf("expected error for invalid extension value path filter %q, got nil", f)
+		}
+	}
+
+	validExt, err := filter.NewValidator(`urn:example:ext:2.0:User:items[code eq "a"]`, userSchema, extSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validExt.Validate(); err != nil {
+		t.Errorf("expected valid extension value path filter to pass, got %v", err)
 	}
 }
 

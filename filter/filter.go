@@ -35,7 +35,7 @@ func validateExpression(ref schema.Schema, e filter.Expression) error {
 	case *filter.ValuePath:
 		attr, err := validateAttributePath(ref, e.AttributePath)
 		if err != nil {
-			return nil
+			return err
 		}
 		if err := validateExpression(
 			schema.Schema{

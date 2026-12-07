@@ -129,6 +129,34 @@ func Test_User_Filter(t *testing.T) {
 	}
 }
 
+func Test_User_Filter_InvalidValuePath(t *testing.T) {
+	s := newTestServerForFilter(t)
+
+	r := httptest.NewRequest(http.MethodGet, `/Users?filter=`+url.QueryEscape(`unknown[type eq "work"]`), nil)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+
+	resp := w.Result()
+	defer func() { _ = resp.Body.Close() }()
+
+	bytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", resp.StatusCode, string(bytes))
+	}
+
+	var result map[string]interface{}
+	if err := json.Unmarshal(bytes, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["scimType"] != "invalidFilter" {
+		t.Fatalf("expected scimType invalidFilter, got %v", result["scimType"])
+	}
+}
+
 // newTestServerForFilter creates a new test server with a User and Group resource type
 // or fails the test if an error occurs.
 func newTestServerForFilter(t *testing.T) scim.Server {
